@@ -1,7 +1,7 @@
 // MedBANK service worker: makes the app work offline and installable.
 // Serves from cache instantly, then refreshes the cache in the background,
 // so new questions/fixes arrive on the next open. Bump VERSION to force a full refresh.
-const VERSION = 'medbank-v1';
+const VERSION = 'medbank-v2';
 const FILES = ['./', 'index.html', 'app.js', 'bank/bank.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

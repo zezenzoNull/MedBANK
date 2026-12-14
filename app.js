@@ -89,8 +89,34 @@ let SESS = null, view = 'home';
 function startSession(list, label, opts){
   opts = opts || {};
   if (!list.length) { toast('Nothing to practise with these settings.'); return; }
+  if (S.resume) return ask('Start a new session? Your unfinished session will be discarded.', 'Start', () => { delete S.resume; startSession(list, label, opts); });
   SESS = {label, list: list.map(e => e.item ? e : {item: e}), i: 0, ok: 0, done: 0, wrongs: [], isRound: !!opts.isRound, answered: null, order: null};
+  saveResume();
   view = 'quiz'; render();
+}
+function saveResume(){
+  const s = SESS;
+  S.resume = {label: s.label, isRound: s.isRound, i: s.i + (s.answered !== null ? 1 : 0), ok: s.ok, done: s.done, list: s.list.map(e => ({id: e.item.id, roundFor: e.roundFor, review: e.review, again: e.again})), wrongs: s.wrongs.map(e => e.item.id), savedAt: Date.now()};
+  save();
+}
+function saveAndExit(){ saveResume(); toast('Saved — resume from Today or Practice'); view = 'home'; render(); }
+function resumeSession(){
+  const r = S.resume; if (!r) return;
+  const list = r.list.filter(e => BYID[e.id]), i = r.list.slice(0, r.i).filter(e => BYID[e.id]).length;
+  if (!list.length) { delete S.resume; save(); return render(); }
+  SESS = {label: r.label, list: list.map(e => ({item: BYID[e.id], roundFor: e.roundFor, review: e.review, again: e.again})), i, ok: r.ok, done: r.done, wrongs: r.wrongs.filter(id => BYID[id]).map(id => ({item: BYID[id], again: true})), isRound: r.isRound, answered: null, order: null};
+  if (SESS.i >= SESS.list.length && SESS.wrongs.length) { SESS.list.push(...SESS.wrongs); SESS.wrongs = []; }
+  saveResume();
+  view = 'quiz'; render();
+}
+function resumeCard(){
+  const r = S.resume;
+  return r ? `<div class="card"><b>Unfinished session: ${esc(r.label)} — question ${esc(Math.min(r.i+1, r.list.length))} of ${esc(r.list.length)}</b><div class="row"><button class="btn pri" id="resume">Resume</button><button class="btn" id="discard">Discard</button></div></div>` : '';
+}
+function bindResume(){
+  const b = $('#resume'); if (!b) return;
+  b.onclick = resumeSession;
+  $('#discard').onclick = () => ask('Discard your unfinished session?', 'Discard', () => { delete S.resume; save(); render(); });
 }
 function dailyQueue(){
   const due = dueItems().sort((a,b) => (S.q[a.id].due < S.q[b.id].due ? -1 : 1));
@@ -104,7 +130,7 @@ function render(){ nav(); $('#bar').classList.add('hide'); ({home, practice, sta
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-v]'); if (!b || b.closest('.modal')) return;
   const go = () => { view = b.dataset.v; render(); };
-  if (view==='quiz' && SESS && SESS.done && SESS.i < SESS.list.length) ask('Leave this session? Your answers so far are saved.', 'Leave', go); else go();
+  if (view==='quiz' && SESS && SESS.i < SESS.list.length) ask('Leave this session? Your progress is saved; resume from Today or Practice.', 'Leave', go); else go();
 });
 function toast(m){ const d = document.createElement('div'); d.textContent = m; d.className = 'toast'; document.body.appendChild(d); setTimeout(()=>d.remove(), 2200); }
 // in-page dialogs (the claude.ai viewer blocks confirm/prompt)
@@ -122,6 +148,7 @@ function home(){
   const counts = {real:0, adapted:0, generated:0}; P.forEach(x => counts[x.ty]++);
   const pending = ALL.filter(x => x.v === 'unanswered').length;
   put($('#main'), `
+  ${resumeCard()}
   <div class="card"><div class="grid">
     <div class="stat"><b>${left}</b><span>days to sendups (${esc(S.settings.exam)})</span></div>
     <div class="stat"><b>${L.n}</b><span>answered today${L.n?` · ${Math.round(100*L.c/L.n)}%`:''}</span></div>
@@ -136,6 +163,7 @@ function home(){
   <p class="small"><span class="chip real">Real PYQ</span> printed in a university paper (answer key written for this app, not an official key) · <span class="chip adapted">Adapted</span> MCQ written from a BFUHS long/short question · <span class="chip generated">Generated</span> new practice question.</p>
   <p class="small">${esc(syncNote)}. Export a backup from Settings now and then.</p></div>
   ${roundHistoryCard()}`);
+  bindResume();
   $('#go').onclick = () => startSession(dailyQueue(), "Today's session", {isRound:true});
   const nr = $('#nextr'); if (nr) nr.onclick = () => { S.round.cur++; roundState(S.round.cur); save(); render(); };
 }
@@ -153,6 +181,7 @@ function practice(){
   const tax = BANK.meta.taxonomy || {};
   const unis = [...new Set(POOL.map(x => x.uni).filter(Boolean))].sort();
   put($('#main'), `
+  ${resumeCard()}
   <div class="card"><b>Custom session</b>
   <div class="row" style="margin-top:10px">
     <label>Subject <select id="fs"><option value="">All</option>${SUBJ.map(s=>`<option>${s}</option>`).join('')}</select></label>
@@ -167,6 +196,7 @@ function practice(){
   <div class="card"><b>Quick drills</b><div class="row" style="margin-top:8px">
     <button class="btn" data-q="wrong">All my mistakes</button><button class="btn" data-q="weak">Weak topics</button><button class="btn" data-q="mixed">Mixed 50</button><button class="btn" data-q="bm">Bookmarks</button></div></div>
   <div class="card"><b>Browse</b><p class="small">Items kept out of scored practice (ambiguous, image-dependent, or waiting for an answer key) and your error reports.</p><button class="btn" id="br">Open</button></div>`);
+  bindResume();
   const fs = $('#fs'), ft = $('#ft');
   const sel = () => {
     const m = $('#fm').value, weak = weakTopics();
@@ -201,8 +231,8 @@ function quiz(){
     <div id="opts">${s.order.map((oi,j) => `<button class="opt" data-o="${oi}"><span class="k">${'ABCDE'[j]}</span>${esc(cleanOpt(x.o[oi]))}</button>`).join('')}</div>
     <div id="exp"></div></div>`);
   document.querySelectorAll('.opt').forEach(b => b.onclick = () => answer(+b.dataset.o));
-  bar(`<button class="btn" id="bmk">${S.bm[x.id]?'★ Saved':'☆ Bookmark'}</button><button class="btn" id="skip">Skip</button>`);
-  $('#bmk').onclick = toggleBm; $('#skip').onclick = () => { s.i++; s.order = null; s.answered = null; render(); };
+  bar(`<button class="btn" id="bmk">${S.bm[x.id]?'★ Saved':'☆ Bookmark'}</button><button class="btn" id="skip">Skip</button><button class="btn" id="save-exit">Save &amp; exit</button>`);
+  $('#bmk').onclick = toggleBm; $('#skip').onclick = next; $('#save-exit').onclick = saveAndExit;
 }
 function bar(html){ const b = $('#bar'); put(b, html); b.classList.remove('hide'); }
 function toggleBm(){ const x = SESS.list[SESS.i].item; if (S.bm[x.id]) delete S.bm[x.id]; else S.bm[x.id] = 1; save(); $('#bmk').textContent = S.bm[x.id]?'★ Saved':'☆ Bookmark'; }
@@ -212,16 +242,16 @@ function answer(oi){
   grade(x, ok);
   if ((s.isRound || e.roundFor) && !e.again) { const R = roundState(S.round.cur), rid = e.roundFor || x.id; if (R.done[rid] === undefined) { R.done[rid] = ok ? 1 : 0; R.n++; if (ok) R.ok++; } }
   if (!ok && !e.again) s.wrongs.push({item: x, again: true});
-  save();
+  saveResume();
   document.querySelectorAll('.opt').forEach(b => { const o = +b.dataset.o; b.disabled = true; if (o === x.a) b.classList.add('ok'); else if (o === oi) b.classList.add('bad');
     const w = x.ww && x.ww[o]; if (w && o !== x.a) add(b, `<span class="why">${esc(w)}</span>`); });
   put($('#exp'), explain(x, ok));
   $('.prog').textContent = `${s.label} · ${s.i+1}/${s.list.length} · ${s.ok}/${s.done} right`;
-  bar(`<button class="btn" id="bmk">${S.bm[x.id]?'★ Saved':'☆ Bookmark'}</button><button class="btn" id="rep">Report error</button><button class="btn pri" id="nx">Next</button>`);
-  $('#bmk').onclick = toggleBm; $('#nx').onclick = next;
+  bar(`<button class="btn" id="bmk">${S.bm[x.id]?'★ Saved':'☆ Bookmark'}</button><button class="btn" id="rep">Report error</button><button class="btn pri" id="nx">Next</button><button class="btn" id="save-exit">Save &amp; exit</button>`);
+  $('#bmk').onclick = toggleBm; $('#nx').onclick = next; $('#save-exit').onclick = saveAndExit;
   $('#rep').onclick = () => noteBox(S.notes[x.id], n => { if (n.trim()) S.notes[x.id] = n.trim(); else delete S.notes[x.id]; save(); toast('Note saved — it is included in your backup'); });
 }
-function next(){ const s = SESS; s.i++; s.answered = null; s.order = null; if (s.i >= s.list.length && s.wrongs.length) { s.list.push(...s.wrongs); s.wrongs = []; toast('Retrying the ones you missed'); } render(); }
+function next(){ const s = SESS; s.i++; s.answered = null; s.order = null; if (s.i >= s.list.length && s.wrongs.length) { s.list.push(...s.wrongs); s.wrongs = []; toast('Retrying the ones you missed'); } saveResume(); render(); }
 function explain(x, ok){
   let h = `<div class="exp"><b class="${ok?'okt':'badt'}">${ok?'Correct':'Not quite'}</b> — answer: ${esc(cleanOpt(x.o[x.a]))}<p>${esc(x.ex||'')}</p>`;
   if (x.lab && x.lab.length) h += `<h4>Lab values</h4><table><tr><th>Test</th><th>Value</th><th>Reference interval</th><th>Note</th></tr>${x.lab.map(l=>`<tr><td>${esc(l.test)}</td><td>${esc(l.value)} ${esc(l.unit)}</td><td>${esc(l.reference_interval)}</td><td>${esc(l.note)}</td></tr>`).join('')}</table>`;
@@ -235,6 +265,7 @@ function explain(x, ok){
 }
 function summary(){
   const s = SESS;
+  delete S.resume; save();
   put($('#main'), `<div class="card"><b>${esc(s.label)} — done</b><p class="big">${s.ok}/${s.done}</p><p class="small">${s.done?Math.round(100*s.ok/s.done):0}% right. Missed questions were retried once at the end (retries don't count toward round scores).</p><div class="row"><button class="btn pri" data-v="home">Back to Today</button><button class="btn" data-v="stats">See progress</button></div></div>`);
   SESS = null;
 }
